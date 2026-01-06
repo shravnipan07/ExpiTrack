@@ -1,13 +1,23 @@
+import 'package:exp2/workmanager_callback.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:workmanager/workmanager.dart';
 import 'firebase_options.dart';
 import 'login_screen.dart';
 import 'signup_screen.dart';
 import 'home_screen.dart';
 import 'forgot_password_screen.dart';
-import 'package:exp2/notification_service.dart'; // ✅ your notification class
+import 'package:exp2/notification_service.dart' hide callbackDispatcher; // ✅ your notification class
 import 'package:timezone/data/latest.dart' as tz; // ✅ added timezone import
+import 'package:timezone/timezone.dart' as tz;
+
+void initializeTimeZones() {
+  tz.initializeTimeZones();
+  tz.setLocalLocation(
+    tz.getLocation('Asia/Kolkata'),
+  ); // Change to your local timezone
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,6 +31,9 @@ void main() async {
   // ✅ Initialize notification service
   await NotificationService.init();
 
+  await Workmanager().initialize(
+    callbackDispatcher,
+  );
 
   // ✅ Run the app
   runApp(const MyApp());
@@ -58,6 +71,7 @@ class RootDecider extends StatelessWidget {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, snapshot) {
+        return const HomeScreen(userId: '');
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),

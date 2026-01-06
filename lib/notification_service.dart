@@ -1,13 +1,44 @@
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:timezone/timezone.dart' as tz;
-import 'package:timezone/data/latest.dart' as tz;
 import 'dart:io' show Platform;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:workmanager/workmanager.dart';
+
+/// WorkManager callback must be a top-level or static function
+@pragma('vm:entry-point')
+void callbackDispatcher() {
+  Workmanager().executeTask((task, inputData) async {
+    final notifications = FlutterLocalNotificationsPlugin();
+
+    // Initialize notifications in background isolate
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const initSettings = InitializationSettings(android: androidInit);
+    await notifications.initialize(initSettings);
+
+    // Show notification
+    final title = inputData?['title'] ?? 'Reminder';
+    final body = inputData?['body'] ?? 'Your reminder';
+    await notifications.show(
+      DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      title,
+      body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'expiry_channel_id',
+          'Expiry Reminders',
+          channelDescription: 'Reminds you before products expire',
+          importance: Importance.max,
+          priority: Priority.high,
+        ),
+      ),
+    );
+
+    return Future.value(true);
+  });
+}
 
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
 
-  // 🔔 Define notification channel
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'expiry_channel_id', // Channel ID
     'Expiry Reminders', // Channel name
@@ -15,88 +46,63 @@ class NotificationService {
     importance: Importance.max,
   );
 
-  // 🧩 Call this once in main.dart
+  /// Must be called in main.dart before runApp
   static Future<void> init() async {
-    // Initialize time zones
-    tz.initializeTimeZones();
-
-    // ⚙️ Initialization settings for Android and iOS
-    const android = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const ios = DarwinInitializationSettings(
+    // Initialize FlutterLocalNotificationsPlugin
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const iosInit = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
       requestSoundPermission: false,
     );
 
-    const settings = InitializationSettings(android: android, iOS: ios);
+    const settings = InitializationSettings(android: androidInit, iOS: iosInit);
 
-    // Initialize the plugin
     await _notifications.initialize(settings);
 
-    // ✅ Create Android notification channel
+    // Create Android notification channel
     await _notifications
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
         ?.createNotificationChannel(_channel);
 
-    // ✅ Ask for Android 13+ permission
+    // Request permissions
     if (Platform.isAndroid) {
-      final androidInfo = _notifications.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-     await androidInfo?.requestNotificationsPermission();
-
-    }
-
-    // ✅ Ask iOS permission
-    if (Platform.isIOS) {
-      final iosInfo = _notifications
+      await _notifications
           .resolvePlatformSpecificImplementation<
-              IOSFlutterLocalNotificationsPlugin>();
-      await iosInfo?.requestPermissions(alert: true, badge: true, sound: true);
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
     }
+
+    if (Platform.isIOS) {
+      await _notifications
+          .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
+          ?.requestPermissions(alert: true, badge: true, sound: true);
+    }
+
+    // Initialize WorkManager
+    await Workmanager().initialize(callbackDispatcher, isInDebugMode: true);
 
     print("✅ NotificationService initialized successfully!");
   }
 
-  // 🕒 Schedule a single notification
+  /// Schedule a single notification using WorkManager
   static Future<void> scheduleNotification({
     required String title,
     required String body,
-    required DateTime scheduledDate,
+    required Duration delay,
   }) async {
-    final now = DateTime.now();
-
-    // ⚠️ If the date is in the past, schedule 5s later instead
-    final scheduled = scheduledDate.isBefore(now)
-        ? now.add(const Duration(seconds: 5))
-        : scheduledDate;
-
-    // 🔧 Ensure we’re using a proper timezone
-    final tzTime = tz.TZDateTime.from(scheduled, tz.local);
-
-    await _notifications.zonedSchedule(
-      scheduled.hashCode, // unique ID
-      title,
-      body,
-      tzTime,
-      NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channel.id,
-          _channel.name,
-          channelDescription: _channel.description,
-          importance: Importance.max,
-          priority: Priority.high,
-        ),
-      ),
-      androidAllowWhileIdle: true,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
+    await Workmanager().registerOneOffTask(
+      DateTime.now().millisecondsSinceEpoch.toString(), // unique task name
+      'expiryReminder',
+      inputData: {'title': title, 'body': body},
+      initialDelay: delay,
     );
 
-    print("✅ Notification scheduled for $tzTime ($title)");
+    print("✅ Notification scheduled with delay: $delay ($title)");
   }
 
-  // 📅 Schedule multiple reminders automatically
+  /// Schedule multiple reminders for expiry automatically
   static Future<void> scheduleExpiryReminders({
     required String productName,
     required DateTime expiryDate,
@@ -112,15 +118,18 @@ class NotificationService {
 
     for (final duration in reminders) {
       final scheduledDate = expiryDate.subtract(duration);
+
       if (scheduledDate.isAfter(DateTime.now())) {
         final body = duration == Duration.zero
             ? "Your product '$productName' expires today! Use it soon."
             : "Your product '$productName' will expire in ${duration.inDays} days.";
 
+        final delay = scheduledDate.difference(DateTime.now());
+
         await scheduleNotification(
           title: "Expiry Reminder",
           body: body,
-          scheduledDate: scheduledDate,
+          delay: delay,
         );
       }
     }
