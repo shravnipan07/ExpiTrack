@@ -81,7 +81,7 @@ class NotificationService {
     }
 
     // Initialize WorkManager
-    await Workmanager().initialize(callbackDispatcher, isInDebugMode: true);
+    await Workmanager().initialize(callbackDispatcher);
 
     print("✅ NotificationService initialized successfully!");
   }
